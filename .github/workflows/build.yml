@@ -23,6 +23,13 @@ jobs:
           mkdir dist
           go build -v -o dist/ipgw-go-windows-amd64.exe ./cmd/ipgw-go
 
+      - name: Upload Windows amd64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipgw-go-windows-amd64
+          path: dist/ipgw-go-windows-amd64.exe
+          if-no-files-found: error
+
   build-linux-matrix:
     runs-on: ubuntu-latest
     strategy:
@@ -46,3 +53,10 @@ jobs:
         run: |
           mkdir -p dist
           go build -v -o dist/ipgw-go-linux-${{ matrix.arch }} ./cmd/ipgw-go
+
+      - name: Upload Linux ${{ matrix.arch }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipgw-go-linux-${{ matrix.arch }}
+          path: dist/ipgw-go-linux-${{ matrix.arch }}
+          if-no-files-found: error
