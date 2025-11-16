@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"time"
@@ -147,9 +148,12 @@ func newHTTPClient(bypassProxy bool) *http.Client {
 	if !bypassProxy {
 		transport.Proxy = http.ProxyFromEnvironment
 	}
+	// 启用 CookieJar，以便在统一认证和 IPGW 接口之间自动携带 Cookie，行为与 Python requests.Session 一致
+	jar, _ := cookiejar.New(nil)
 	return &http.Client{
 		Transport: transport,
 		Timeout:   15 * time.Second,
+		Jar:       jar,
 	}
 }
 
@@ -167,7 +171,7 @@ func (c *Client) newRequest(ctx context.Context, method, rawURL string, body io.
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "zh-CN")
-	req.Header.Set("Accept-Encoding", "gzip, deflate")
+	// 不显式设置 Accept-Encoding，交由 net/http 自动处理 gzip 解压，否则会导致拿到压缩后的 HTML/JSON 内容
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("Connection", "keep-alive")
 	return req, nil
@@ -667,7 +671,9 @@ func jqCallbackID() string {
 	for i := range b {
 		b[i] = digits[rand.Intn(len(digits))]
 	}
-	return "jQuery1124" + string(b)
+	// 参考 Python 实现：jQuery1124 + 17 位随机数 + "_" + 时间戳
+	now := time.Now().UnixMilli()
+	return fmt.Sprintf("jQuery1124%s_%d", string(b), now)
 }
 
 // 根据字符串解析保活模式

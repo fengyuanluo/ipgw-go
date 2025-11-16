@@ -203,6 +203,15 @@ sc start ipgw-go
 ipgw-go.exe uninstall-service -service-kind=windows
 ```
 
+## 许可证
+
+本项目遵循 MIT 协议发布，根目录下的 `LICENSE` 文件即为完整协议文本。该协议允许在保留原版权与许可声明的前提下，对本项目及其修改版本进行使用、复制、修改和再分发。
+
+## 参考与致谢
+
+- 本项目的认证流程与接口设计基于开源项目 [Neboer/ipgw-py-manager](https://github.com/Neboer/ipgw-py-manager)（MIT License）进行 Go 语言重写与扩展。
+- 感谢原作者 尼哥 (Neboer) 喵
+
 ## Github Actions 构建
 
 仓库中提供了 Github Action 工作流，可在 CI 环境下并行构建：
