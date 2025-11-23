@@ -169,7 +169,6 @@ func buildIPGW(ctx context.Context, cfg *config.Config) (*ipgw.IPGW, error) {
 	return ipgw.NewIPGW(ctx, cfg.BypassSystemProxy)
 }
 
-
 func doLogin(ctx context.Context, cfg *config.Config) error {
 	client, err := buildIPGW(ctx, cfg)
 	if err != nil {
@@ -256,10 +255,6 @@ func doStatus(ctx context.Context, cfg *config.Config) error {
 
 // 守护进程模式：持续运行保活逻辑
 func runDaemon(ctx context.Context, cfg *config.Config) error {
-	client, err := buildIPGW(ctx, cfg)
-	if err != nil {
-		return err
-	}
 	mode := ipgw.ParseKeepAliveMode(cfg.KeepAlive.Mode)
 	interval := time.Duration(cfg.KeepAlive.IntervalSeconds) * time.Second
 	if interval <= 0 {
@@ -288,7 +283,42 @@ func runDaemon(ctx context.Context, cfg *config.Config) error {
 	}()
 
 	log.Println("启动 IPGW 保活守护进程……")
-	return client.RunKeepAlive(ctx, opts)
+	retryDelay := 15 * time.Second
+	for {
+		client, err := buildIPGW(ctx, cfg)
+		if err != nil {
+			log.Printf("初始化 IPGW 客户端失败，将在 %s 后重试：%v", retryDelay, err)
+			if err := waitForRetry(ctx, retryDelay); err != nil {
+				return err
+			}
+			continue
+		}
+		err = client.RunKeepAlive(ctx, opts)
+		if err == nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		if err == context.Canceled || err == context.DeadlineExceeded || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("保活循环异常退出，将在 %s 后重新初始化：%v", retryDelay, err)
+		if err := waitForRetry(ctx, retryDelay); err != nil {
+			return err
+		}
+	}
+}
+
+func waitForRetry(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // 简单打印 IPGW 状态，兼容在线与未在线两种情况
