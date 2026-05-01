@@ -6,7 +6,7 @@
 
 - 统一身份认证登录 NEU IPGW，完整复刻原 Python 版本的认证流程：
   - 访问统一认证登录页，解析表单参数（`lt`、`execution`、`action`）
-  - 提交 `rsa = username + password + lt` 表单获取 `ticket`
+  - 从 `login_neu.js` 提取 `publicKeyStr`，按新版 SSO 逻辑提交 RSA 加密后的账号密码获取 `ticket`
   - 使用 `ticket` 调用 IPGW `srun_portal_sso` 完成登录
 - IPGW 状态识别：
   - 查询 `rad_user_info` 识别在线/未在线、计费区间、流量、余额等

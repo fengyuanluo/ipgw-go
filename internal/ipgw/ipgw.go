@@ -3,6 +3,10 @@ package ipgw
 import (
 	"bytes"
 	"context"
+	crand "crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +17,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -43,6 +48,7 @@ type SSOPage struct {
 	FormLT          string
 	FormExecution   string
 	FormDestination string
+	RSAPublicKey    string
 }
 
 // rad_user_info 返回的关键信息（在线和未在线两种情况复用同一结构）
@@ -387,6 +393,7 @@ func ssoPrepare(ctx context.Context, c *Client) (*SSOPage, error) {
 	}
 	action := getAttr(form, "action")
 	var lt, execution string
+	var loginJSSrc string
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "input" {
@@ -399,21 +406,38 @@ func ssoPrepare(ctx context.Context, c *Client) (*SSOPage, error) {
 				execution = getAttr(n, "value")
 			}
 		}
+		if n.Type == html.ElementNode && n.Data == "script" {
+			src := getAttr(n, "src")
+			if strings.Contains(src, "login_neu.js") {
+				loginJSSrc = src
+			}
+		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			walk(child)
 		}
 	}
-	walk(form)
+	walk(doc)
 	if lt == "" || execution == "" || action == "" {
 		return nil, errors.New("统一认证页面缺少必要字段")
 	}
-	return &SSOPage{FormLT: lt, FormExecution: execution, FormDestination: action}, nil
+	if loginJSSrc == "" {
+		return nil, errors.New("统一认证页面缺少 login_neu.js")
+	}
+	publicKey, err := extractLoginPageRSAPublicKey(ctx, c, loginJSSrc)
+	if err != nil {
+		return nil, err
+	}
+	return &SSOPage{FormLT: lt, FormExecution: execution, FormDestination: action, RSAPublicKey: publicKey}, nil
 }
 
 // 执行统一认证登录，对应 Python SSO_login
 func ssoLogin(ctx context.Context, c *Client, page *SSOPage, username, password, acID string) (string, error) {
+	encryptedPassword, err := rsaEncryptUsernamePassword(username, password, page.RSAPublicKey)
+	if err != nil {
+		return "", err
+	}
 	form := url.Values{}
-	form.Set("rsa", username+password+page.FormLT)
+	form.Set("rsa", encryptedPassword)
 	form.Set("ul", fmt.Sprintf("%d", len(username)))
 	form.Set("pl", fmt.Sprintf("%d", len(password)))
 	form.Set("lt", page.FormLT)
@@ -468,6 +492,56 @@ func ssoLogin(ctx context.Context, c *Client, page *SSOPage, username, password,
 	default:
 		return "", &UnknownPageError{Title: title}
 	}
+}
+
+func extractLoginPageRSAPublicKey(ctx context.Context, c *Client, scriptSrc string) (string, error) {
+	baseURL, err := url.Parse("https://pass.neu.edu.cn")
+	if err != nil {
+		return "", err
+	}
+	srcURL, err := url.Parse(scriptSrc)
+	if err != nil {
+		return "", err
+	}
+	loginJSURL := baseURL.ResolveReference(srcURL).String()
+	req, err := c.newRequest(ctx, http.MethodGet, loginJSURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	matches := regexp.MustCompile(`publicKeyStr\s*=\s*"([^"]+)"`).FindSubmatch(body)
+	if len(matches) != 2 {
+		return "", errors.New("无法从 login_neu.js 中解析 publicKeyStr")
+	}
+	return string(matches[1]), nil
+}
+
+func rsaEncryptUsernamePassword(username, password, publicKeyB64 string) (string, error) {
+	der, err := base64.StdEncoding.DecodeString(publicKeyB64)
+	if err != nil {
+		return "", err
+	}
+	key, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return "", err
+	}
+	publicKey, ok := key.(*rsa.PublicKey)
+	if !ok {
+		return "", errors.New("统一认证 publicKeyStr 不是 RSA 公钥")
+	}
+	ciphertext, err := rsa.EncryptPKCS1v15(crand.Reader, publicKey, []byte(username+password))
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
 // 使用 ticket 登录 IPGW，对应 Python login_from_sso
